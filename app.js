@@ -4,12 +4,13 @@ MX.ROLES = { paciente: 'Paciente', medico: 'Médico / Profesional', recepcion: '
 MX.NAV = {
   paciente: [['menu', 'Panel principal'], ['reservar', 'Reservar cita']],
   medico: [['menu', 'Panel principal'], ['agenda', 'Mi agenda']],
-  recepcion: [['menu', 'Panel principal'], ['citas', 'Citas'], ['reservar', 'Reservar cita'], ['indicadores', 'Indicadores']]
+  recepcion: [['menu', 'Panel principal'], ['citas', 'Citas'], ['reservar', 'Reservar cita'], ['indicadores', 'Indicadores'], ['bitacora', 'Bitácora']]
 };
 MX.ir = p => { MX.pantallaActual = p; MX.render(); };
 MX.D0 = () => ({ paso: 1, serv: MX.servicios[0], prof: MX.profesionales[0].id, fecha: MX.fechas[0], fid: null, nombre: '', mat: '', contacto: '', err: '', ok: '' });
 MX.D = MX.D0();
-MX.filtro = 'Todas';
+MX.F = { estado: 'Todas', prof: 'Todos', fecha: 'Todas', q: '' };   // HU-11: filtros de Citas
+MX.C = { id: null, motivo: '', res: null };                          // HU-10: panel de cancelación
 MX.fmtF = f => new Date(f + 'T00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
 MX.orden = (a, b) => MX.fp(a.fid).f.localeCompare(MX.fp(b.fid).f) || MX.fp(a.fid).h.localeCompare(MX.fp(b.fid).h);
 MX.chip = e => h('span', { class: 'estado ' + { Programada: 'prog', Confirmada: 'ok', Atendida: 'done', 'No presentada': 'bad', Cancelada: 'bad' }[e] },
@@ -91,20 +92,46 @@ MX.pantallaMenu = () => {
 
 // 03 CITAS (recepción): transiciones de estado con RN-07 y reprogramación con RN-05
 // Estado del panel de reprogramación (MX.render reconstruye la pantalla, por eso se guarda aquí)
-MX.R = { id: null, nf: '', res: null };
+MX.R = { id: null, nf: '', motivo: '', res: null };
 
 MX.pantallaCitas = () => {
-  const lista = MX.S.citas.filter(c => MX.filtro === 'Todas' || c.estado === MX.filtro).sort(MX.orden);
-  const filtro = h('label', { class: 'field', style: 'max-width:260px;min-height:0' }, h('span', {}, 'Filtrar por estado'),
-    MX.sel(['Todas', ...MX.estados], MX.filtro, e => { MX.filtro = e.target.value; MX.render(); }));
+  const F = MX.F;
+  const lista = MX.filtrarCitas(MX.S.citas, F).sort(MX.orden);                  // HU-11
+  const setF = k => e => { F[k] = e.target.value; MX.render(); };
+  const filtro = h('div', { class: 'filtros' },
+    h('label', { class: 'field' }, h('span', {}, 'Buscar paciente, matrícula o ID'), h('input', { value: F.q, placeholder: 'Ej. Rojas o 202511002', onchange: setF('q') })),
+    h('label', { class: 'field' }, h('span', {}, 'Estado'), MX.sel(['Todas', ...MX.estados], F.estado, setF('estado'))),
+    h('label', { class: 'field' }, h('span', {}, 'Profesional'), MX.sel([{ v: 'Todos', t: 'Todos' }, ...MX.profesionales.map(p => ({ v: p.id, t: p.nombre }))], F.prof, setF('prof'))),
+    h('label', { class: 'field' }, h('span', {}, 'Fecha'), MX.sel(['Todas', ...MX.fechas], F.fecha, setF('fecha'))),
+    h('button', { class: 'btn sm sec', onclick: () => { MX.F = { estado: 'Todas', prof: 'Todos', fecha: 'Todas', q: '' }; MX.render(); } }, 'Limpiar filtros'));
+  const resumen = h('div', { class: 'resumen' }, MX.estados.map(e => h('div', { class: 'mini' }, MX.chip(e), h('b', {}, MX.S.citas.filter(c => c.estado === e).length))));
   const cambiar = (c, e) => { const r = MX.cambiarEstado(c, e, 'Recepción'); MX.toast(r.msg, r.ok); MX.render(); };
 
-  const abrir = c => { MX.R = { id: c.id, nf: '', res: null }; MX.render(); };
-  const cerrar = () => { MX.R = { id: null, nf: '', res: null }; MX.render(); };
-  const confirmar = c => {
-    const r = MX.reprogramar(c, MX.R.nf, 'Recepción');             // RF-06 / RN-05
+  // HU-10: cancelar con motivo obligatorio
+  const abrirC = (c, motivo = '') => { MX.C = { id: c.id, motivo, res: null }; MX.R = { id: null, nf: '', motivo: '', res: null }; MX.render(); };
+  const cerrarC = () => { MX.C = { id: null, motivo: '', res: null }; MX.render(); };
+  const confirmarC = c => {
+    const r = MX.cancelar(c, MX.C.motivo, 'Recepción');
     MX.toast(r.msg, r.ok);
-    if (r.ok) MX.R = { id: null, nf: '', res: null };              // éxito: cierra el panel
+    if (r.ok) MX.C = { id: null, motivo: '', res: null }; else MX.C.res = r;
+    MX.render();
+  };
+  const cC = MX.S.citas.find(c => c.id === MX.C.id);
+  const panelC = cC ? h('section', { class: 'panel', style: 'margin-top:18px', 'aria-live': 'polite' },
+    h('h2', {}, 'Cancelar cita ' + cC.id),
+    h('p', { class: 'sub2' }, cC.pac + ' · ' + MX.fp(cC.fid).f + ' ' + MX.fp(cC.fid).h + ' h. La franja se libera y el motivo queda en la bitácora.'),
+    h('div', { style: 'max-width:520px;margin-top:14px' }, MX.campo('Motivo de la cancelación *', { value: MX.C.motivo, oninput: e => { MX.C.motivo = e.target.value; }, placeholder: 'Ej. El paciente avisó que no asistirá' })),
+    MX.C.res && !MX.C.res.ok ? h('div', { style: 'margin-top:16px' }, MX.aviso('err', MX.C.res.msg)) : '',
+    h('div', { class: 'acc2', style: 'margin-top:16px' },
+      h('button', { class: 'btn peligro', onclick: () => confirmarC(cC) }, 'Confirmar cancelación'),
+      h('button', { class: 'btn sec', onclick: cerrarC }, 'Volver'))) : '';
+
+  const abrir = c => { MX.R = { id: c.id, nf: '', motivo: '', res: null }; MX.C = { id: null, motivo: '', res: null }; MX.render(); };
+  const cerrar = () => { MX.R = { id: null, nf: '', motivo: '', res: null }; MX.render(); };
+  const confirmar = c => {
+    const r = MX.reprogramar(c, MX.R.nf, 'Recepción', MX.R.motivo);   // RF-06 / RN-05; HU-10: motivo
+    MX.toast(r.msg, r.ok);
+    if (r.ok) MX.R = { id: null, nf: '', motivo: '', res: null };     // éxito: cierra el panel
     else MX.R.res = r;                                             // rechazo: el panel sigue abierto
     MX.render();
   };
@@ -122,21 +149,37 @@ MX.pantallaCitas = () => {
       h('p', { class: 'sub2' }, cR.pac + ' · actualmente ' + o.f + ' ' + o.h + ' h con ' + MX.prof(o.p).nombre),
       h('label', { class: 'field', style: 'max-width:420px;margin-top:14px' }, h('span', {}, 'Nueva franja'),
         MX.sel([{ v: '', t: 'Selecciona una franja' }, ...libres], MX.R.nf, e => { MX.R.nf = e.target.value; MX.R.res = null; MX.render(); })),
+      h('div', { style: 'max-width:420px;margin-top:14px' }, MX.campo('Motivo de la reprogramación *', { value: MX.R.motivo, oninput: e => { MX.R.motivo = e.target.value; }, placeholder: 'Ej. Cruce con clase' })),
       MX.R.res && !MX.R.res.ok ? h('div', { style: 'margin-top:16px' }, MX.aviso('err', MX.R.res.msg)) : '',
       h('div', { class: 'acc2', style: 'margin-top:16px' },
         h('button', { class: 'btn', onclick: () => confirmar(cR) }, 'Confirmar cambio'),
         h('button', { class: 'btn sec', onclick: cerrar }, 'Cancelar')));
   }
 
+  // Bloqueos pendientes de resolución (RN-06): cancelar citas afectadas, aplicar o rechazar
+  const pend = MX.S.bloqueos.filter(b => b.estado === 'En revisión');
+  const resolver = (b, accion) => { const r = MX.resolverBloqueo(b, accion, 'Recepción'); MX.toast(r.msg, r.ok); MX.render(); };
+  const panelB = pend.length ? h('section', { class: 'panel', style: 'margin-top:18px', 'aria-live': 'polite' },
+    h('h2', {}, 'Bloqueos pendientes de resolución'),
+    h('p', { class: 'sub2' }, 'Cancela las citas afectadas (o reprográmalas en la tabla) y aplica el bloqueo, o recházalo. RN-06.'),
+    pend.map(b => { const af = MX.afectadas(b); return h('div', { style: 'margin-top:16px' },
+      h('b', {}, MX.prof(b.p).nombre + ' · ' + b.f + ' · ' + b.a + ' – ' + b.b + ' · ' + b.motivo),
+      h('p', { class: 'sub2' }, af.length ? af.length + ' cita(s) afectada(s): ' + af.map(c => c.id + ' ' + c.pac).join(', ') : 'Sin citas afectadas: ya puede aplicarse.'),
+      h('div', { class: 'acciones' },
+        af.map(c => h('button', { class: 'btn sm peligro', onclick: () => abrirC(c, 'Bloqueo de agenda: ' + b.motivo) }, 'Cancelar ' + c.id)),
+        h('button', { class: 'btn sm', onclick: () => resolver(b, 'aplicar') }, 'Aplicar bloqueo'),
+        h('button', { class: 'btn sm sec', onclick: () => resolver(b, 'rechazar') }, 'Rechazar bloqueo'))); })) : '';
+
   return MX.shell('citas', '03 / Recepción', 'Citas', 'Consulta y seguimiento administrativo de reservas', '',
-    h('section', { class: 'panel' }, filtro, h('div', { class: 'tw', style: 'margin-top:18px' }, h('table', {},
+    h('section', { class: 'panel' }, resumen, filtro, h('p', { class: 'sub2', style: 'margin-top:14px' }, 'Mostrando ' + lista.length + ' de ' + MX.S.citas.length + ' citas'), h('div', { class: 'tw', style: 'margin-top:10px' }, h('table', {},
       h('thead', {}, h('tr', {}, ['ID', 'Paciente', 'Profesional', 'Fecha y hora', 'Estado', 'Acciones'].map(t => h('th', {}, t)))),
-      h('tbody', {}, lista.map(c => { const x = MX.fp(c.fid); return h('tr', {},
+      h('tbody', {}, lista.length ? lista.map(c => { const x = MX.fp(c.fid); return h('tr', {},
         h('td', {}, c.id), h('td', {}, c.pac, h('small', {}, c.mat)), h('td', {}, MX.prof(x.p).nombre), h('td', {}, x.f + ' · ' + x.h), h('td', {}, MX.chip(c.estado)),
         h('td', {}, h('div', { class: 'acciones' },
-          MX.perm[c.estado].map(e => h('button', { class: 'btn sm ' + (e === 'Cancelada' ? 'peligro' : 'sec'), onclick: () => cambiar(c, e) }, e)),
-          MX.activa(c) ? h('button', { class: 'btn sm sec', onclick: () => abrir(c) }, 'Reprogramar') : ''))); }))))),
-    panelR);
+          MX.perm[c.estado].map(e => h('button', { class: 'btn sm ' + (e === 'Cancelada' ? 'peligro' : 'sec'), onclick: () => (e === 'Cancelada' ? abrirC(c) : cambiar(c, e)) }, e)),
+          MX.activa(c) ? h('button', { class: 'btn sm sec', onclick: () => abrir(c) }, 'Reprogramar') : ''))); })
+        : h('tr', {}, h('td', { colspan: 6 }, 'No hay citas con esos filtros.')))))),
+    panelB, panelC, panelR);
 };
 
 // 04-08 RESERVAR: disponibilidad → datos y revisión → confirmación
@@ -236,21 +279,34 @@ MX.pantallaAgenda = () => {
 
 // REPORTES / INDICADORES
 MX.pantallaIndicadores = () => {
-  const cs = MX.S.citas, max = Math.max(1, cs.length);
-  return MX.shell('indicadores', '11 / Reportes', 'Reportes operativos', 'Resumen por estado de las citas registradas', '',
-    h('div', { class: 'kpis' }, h('div', { class: 'kpi' }, h('small', {}, 'Citas totales'), h('b', {}, cs.length)),
-      h('div', { class: 'kpi' }, h('small', {}, 'Atendidas'), h('b', {}, cs.filter(c => c.estado === 'Atendida').length)),
-      h('div', { class: 'kpi' }, h('small', {}, 'Canceladas'), h('b', {}, cs.filter(c => c.estado === 'Cancelada').length))),
+  const cs = MX.S.citas, max = Math.max(1, cs.length), i = MX.indicadores();   // HU-05 · RF-14
+  const kpi = (t, v, s) => h('div', { class: 'kpi' }, h('small', {}, t), h('b', {}, v), h('small', {}, s));
+  const maxP = Math.max(1, ...i.porProfesional.map(p => p.n));
+  return MX.shell('indicadores', '11 / Reportes', 'Reportes operativos', 'Demanda, ausentismo y utilización (datos agregados, sin identificadores personales)', '',
+    h('div', { class: 'kpis' },
+      kpi('Demanda total', i.total, 'citas registradas'),
+      kpi('Ausentismo', i.ausentismo + ' %', i.noPresentadas + ' no presentadas de ' + (i.atendidas + i.noPresentadas) + ' atendidas o no presentadas'),
+      kpi('Utilización', i.utilizacion + ' %', i.ocupadas + ' de ' + i.disponibles + ' franjas disponibles'),
+      kpi('Canceladas', i.canceladas, 'citas')),
     h('section', { class: 'panel' }, h('h2', {}, 'Citas por estado'), h('div', { style: 'height:16px' }),
       MX.estados.map(e => { const n = cs.filter(c => c.estado === e).length;
-        return h('div', { class: 'barra' }, h('span', {}, e, h('b', {}, n)), h('div', { class: 'pista' }, h('i', { style: 'width:' + (n / max * 100) + '%' }))); })));
+        return h('div', { class: 'barra' }, h('span', {}, e, h('b', {}, n)), h('div', { class: 'pista' }, h('i', { style: 'width:' + (n / max * 100) + '%' }))); })),
+    h('section', { class: 'panel', style: 'margin-top:18px' }, h('h2', {}, 'Demanda por profesional'), h('div', { style: 'height:16px' }),
+      i.porProfesional.map(p => h('div', { class: 'barra' }, h('span', {}, p.nombre, h('b', {}, p.n)), h('div', { class: 'pista' }, h('i', { style: 'width:' + (p.n / maxP * 100) + '%' }))))));
 };
+
+// BITÁCORA (solo lectura): RF-11 / RNF-06 / RN-02
+MX.pantallaBitacora = () => MX.shell('bitacora', '12 / Auditoría', 'Bitácora', 'Registro de solo lectura de acciones críticas', '',
+  h('section', { class: 'panel' }, h('div', { class: 'tw' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Fecha y hora', 'Autor', 'Acción', 'Entidad'].map(t => h('th', {}, t)))),
+    h('tbody', {}, MX.S.bitacora.length ? MX.S.bitacora.map(b => h('tr', {}, h('td', {}, b.t), h('td', {}, b.autor), h('td', {}, b.accion), h('td', {}, b.ent)))
+      : h('tr', {}, h('td', { colspan: 4 }, 'Sin registros todavía.')))))));
 
 MX.render = () => {
   const app = document.getElementById('app'); if (!app) return;
   app.innerHTML = '';
   if (!MX.S.rol) return app.append(MX.pantallaLogin());
-  const mapa = { menu: MX.pantallaMenu, citas: MX.pantallaCitas, reservar: MX.pantallaReservar, agenda: MX.pantallaAgenda, indicadores: MX.pantallaIndicadores };
+  const mapa = { menu: MX.pantallaMenu, citas: MX.pantallaCitas, reservar: MX.pantallaReservar, agenda: MX.pantallaAgenda, indicadores: MX.pantallaIndicadores, bitacora: MX.pantallaBitacora };
   const permitido = MX.NAV[MX.S.rol].some(n => n[0] === MX.pantallaActual);
   app.append(mapa[permitido ? MX.pantallaActual : 'menu']());
 };

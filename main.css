@@ -76,3 +76,10 @@ tr.fila{cursor:pointer}tr.fila:hover,tr.sel{background:var(--page)}td small{disp
 .acceso h2{font-size:34px;font-weight:400;color:var(--ink)}.acceso .d,.acceso .nota{color:var(--muted);font-size:14px}.acceso .nota{font-size:13px}
 .msg{font-size:13px;margin:8px 0}
 @media(max-width:900px){.split,.app,.cols{grid-template-columns:1fr}.brand{padding:32px}.brand h1{font-size:32px}.acceso{padding:32px}.acceso .id{position:static}.side{flex-direction:row;flex-wrap:wrap;padding:16px}.side nav{flex-direction:row}.ctx{margin:0}}
+
+/* HU-11 filtros y resumen de Citas */
+.filtros{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:14px;align-items:end}
+.resumen{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.mini{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.mini b{font:600 18px/1.2 Inter,Arial,sans-serif;color:var(--ink)}
+@media(max-width:900px){.filtros{grid-template-columns:1fr 1fr}}
